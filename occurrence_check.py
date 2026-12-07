@@ -1,0 +1,115 @@
+"""Check dated expectations in a local calendar export."""
+import argparse
+import json
+import sys
+from datetime import datetime, timezone, timedelta
+from pathlib import Path
+
+from icalendar import Calendar
+import recurring_ical_events
+
+
+def utc(value):
+    if not isinstance(value, datetime) or value.utcoffset() is None:
+        raise ValueError("Only timestamps with an explicit timezone are supported.")
+    return value.astimezone(timezone.utc)
+
+
+def timestamp(value):
+    return utc(datetime.fromisoformat(value.replace("Z", "+00:00")))
+
+
+def display(value):
+    return value.isoformat().replace("+00:00", "Z")
+
+
+def check(path, spec):
+    begin, end = timestamp(spec["from"]), timestamp(spec["until"])
+    if not timedelta(0) < end - begin <= timedelta(days=31):
+        raise ValueError("The window must be greater than zero and at most 31 days.")
+    expected = {}
+    for row in spec["occurrences"]:
+        key = timestamp(row["id"])
+        start = timestamp(row["start"])
+        status = row["status"]
+        if not begin <= start < end or key in expected:
+            raise ValueError("Expected IDs must be unique and their effective starts inside the window.")
+        if status not in {"CONFIRMED", "TENTATIVE", "CANCELLED", "UNSPECIFIED"}:
+            raise ValueError("Invalid expected event status.")
+        expected[key] = (start, status)
+    if not expected:
+        raise ValueError("At least one expected occurrence is required.")
+    cal = Calendar.from_ical(path.read_bytes())
+    selected = [e for e in cal.walk("VEVENT") if str(e.get("UID", "")) == spec["uid"]]
+    if not selected:
+        raise ValueError("No event matches the specified UID.")
+    masters = [event for event in selected if "RECURRENCE-ID" not in event]
+    if len(masters) != 1:
+        raise ValueError("The selected UID must have exactly one master event.")
+    override_ids = set()
+    focused = Calendar()
+    for name in ("PRODID", "VERSION", "CALSCALE"):
+        if name in cal:
+            focused[name] = cal[name]
+    for zone in cal.walk("VTIMEZONE"):
+        focused.add_component(zone)
+    for event in selected:
+        utc(event.decoded("DTSTART"))
+        if "RECURRENCE-ID" in event:
+            rid = event["RECURRENCE-ID"]
+            if rid.params.get("RANGE"):
+                raise ValueError("Recurrence overrides with RANGE are not supported.")
+            override_id = utc(rid.dt)
+            if override_id in override_ids:
+                raise ValueError("Calendar contains duplicate recurrence overrides.")
+            override_ids.add(override_id)
+        for prop in ("EXDATE", "RDATE"):
+            values = event.get(prop, [])
+            for item in values if isinstance(values, list) else [values]:
+                for value in item.dts:
+                    utc(value.dt)
+        for rule in event.get("RRULE", []) if isinstance(event.get("RRULE"), list) else [event.get("RRULE")]:
+            if rule and any(str(v) not in {"DAILY", "WEEKLY", "MONTHLY", "YEARLY"} for v in rule.get("FREQ", [])):
+                raise ValueError("Subdaily recurrence is not supported.")
+        focused.add_component(event)
+    query = recurring_ical_events.of(focused, keep_recurrence_attributes=True)
+    actual = {}
+    for event in query.between(begin, end):
+        start = utc(event.decoded("DTSTART"))
+        key = utc(event.decoded("RECURRENCE-ID", event.decoded("DTSTART")))
+        if not begin <= start < end:
+            continue
+        if key in actual:
+            raise ValueError("Calendar produced duplicate occurrence IDs.")
+        actual[key] = (start, str(event.get("STATUS", "UNSPECIFIED")).upper())
+    differences = []
+    for key in sorted(actual.keys() | expected.keys()):
+        before, after = expected.get(key), actual.get(key)
+        if before == after:
+            continue
+        def describe(value):
+            return "absent" if value is None else f"{display(value[0])} {value[1]}"
+        differences.append(f"{display(key)}: expected {describe(before)}, got {describe(after)}")
+    return differences
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("calendar", type=Path)
+    parser.add_argument("expectations", type=Path)
+    args = parser.parse_args()
+    try:
+        spec = json.loads(args.expectations.read_text(encoding="utf-8"))
+        differences = check(args.calendar, spec)
+    except Exception as exc:
+        print(f"Cannot check export: {type(exc).__name__}: {exc}", file=sys.stderr)
+        return 2
+    if differences:
+        print("\n".join(differences))
+        return 1
+    print(f"Matched {len(spec['occurrences'])} expected occurrences.")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

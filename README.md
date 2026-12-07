@@ -1,2 +1,24 @@
-# calendar-occurrence-check
-Check whether calendar exports preserve recurring meetings, moved dates, and cancellations.
+# Calendar Occurrence Check
+
+Check what a recurring event actually does before shipping a calendar export. One event series can look valid while cancelling more meetings than its organizer intended.
+
+This local Python CLI compares a single event UID against explicit occurrence expectations. It shows the date and exact difference and exits nonzero so an exporter maintainer can use the same check in CI. It does not upload calendars, modify them, or print event summaries and contact fields for normal check results. It relies on icalendar and recurring-ical-events for parsing and expansion. Use ics-query instead if you simply want to list the expanded events.
+
+```sh
+python -m pip install -r requirements.txt
+python prepare_real_inputs.py
+python verify_live.py
+python occurrence_check.py live/attendee.ics live/nextcloud.json
+```
+
+The final command should exit 1 and identify three extra cancellations. The matching organizer export exits 0. The expectations file names the series UID, a UTC window (`from` inclusive, `until` exclusive), and every occurrence whose effective start falls in that window. An occurrence that only overlaps the window is not counted. An original recurrence ID may fall outside the window when the meeting moves into it. Each row has an original `id`, effective `start`, and `status` (CONFIRMED, TENTATIVE, CANCELLED, or UNSPECIFIED). A file or input error exits 2.
+
+## Real source checks
+
+- [Nextcloud Calendar issue 6655](https://github.com/nextcloud/calendar/issues/6655) contains a historical pair of exports. January 26, 2025 is cancelled in both. January 27, 28, and 29 are confirmed only in the organizer copy. This checks the reported examples, not current Nextcloud behavior.
+- [Nextcloud Server issue 61114](https://github.com/nextcloud/server/issues/61114) contains an invitation with a four-day series. The June 23, 2026 meeting moves from 08:00 to 09:00 UTC without changing its original recurrence ID or adding a second meeting. This checks event timing, not the attendee response issue.
+- [W3C CSS weekly meeting export](https://www.w3.org/events/meetings/f7fc20fd-5d9e-4427-94cd-34268db72ca8/export/): the normal New York noon time corresponds to 17:00 UTC on March 10, 2027 and 16:00 UTC on March 17. A separate control checks the cancelled November 4, 2026 occurrence. The public schedule can change, so investigate a failure against the event page before updating expectations.
+
+The acceptance script fetches only published source materials. Keep downloaded calendars and generated local expectations out of commits. The Nextcloud attachments contain contact fields, and the W3C series has organizer information.
+
+This first version targets timezone-aware timed events in windows of at most 31 days. It does not support all-day or floating events, subdaily recurrence, or recurrence overrides with RANGE. It is not a general ICS validator or an Outlook or Google Calendar simulator.
