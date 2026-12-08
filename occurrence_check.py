@@ -27,8 +27,11 @@ def check(path, spec):
     begin, end = timestamp(spec["from"]), timestamp(spec["until"])
     if not timedelta(0) < end - begin <= timedelta(days=31):
         raise ValueError("The window must be greater than zero and at most 31 days.")
+    occurrences = spec.get("occurrences")
+    if not isinstance(occurrences, list):
+        raise ValueError("Expected 'occurrences' to be a JSON array.")
     expected = {}
-    for row in spec["occurrences"]:
+    for row in occurrences:
         key = timestamp(row["id"])
         start = timestamp(row["start"])
         status = row["status"]
@@ -37,8 +40,6 @@ def check(path, spec):
         if status not in {"CONFIRMED", "TENTATIVE", "CANCELLED", "UNSPECIFIED"}:
             raise ValueError("Invalid expected event status.")
         expected[key] = (start, status)
-    if not expected:
-        raise ValueError("At least one expected occurrence is required.")
     cal = Calendar.from_ical(path.read_bytes())
     selected = [e for e in cal.walk("VEVENT") if str(e.get("UID", "")) == spec["uid"]]
     if not selected:

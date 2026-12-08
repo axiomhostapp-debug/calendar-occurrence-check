@@ -13,6 +13,8 @@ python occurrence_check.py live/attendee.ics live/nextcloud.json
 
 The final command should exit 1 and identify three extra cancellations. The matching organizer export exits 0. The expectations file names the series UID, a UTC window (`from` inclusive, `until` exclusive), and every occurrence whose effective start falls in that window. An occurrence that only overlaps the window is not counted. An original recurrence ID may fall outside the window when the meeting moves into it. Each row has an original `id`, effective `start`, and `status` (CONFIRMED, TENTATIVE, CANCELLED, or UNSPECIFIED). A file or input error exits 2.
 
+Use `"occurrences": []` to assert that a known series has no effective starts in the window. Missing or non-array expectations and unknown UIDs still exit 2. To check that a moved meeting leaves no duplicate at its original time, run `python occurrence_check.py live/moved.ics live/moved-empty-old.json` (exit 0). The same empty expectation in the new time window, `live/moved-empty-new.json`, exits 1 and reports the moved meeting.
+
 ## Real source checks
 
 - [Nextcloud Calendar issue 6655](https://github.com/nextcloud/calendar/issues/6655) contains a historical pair of exports. January 26, 2025 is cancelled in both. January 27, 28, and 29 are confirmed only in the organizer copy. This checks the reported examples, not current Nextcloud behavior.

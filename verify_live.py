@@ -1,7 +1,9 @@
 """Exercise the CLI against source downloads in live/; no network during tests."""
+import json
 from pathlib import Path
 import subprocess
 import sys
+import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parent
@@ -9,9 +11,12 @@ ROOT = Path(__file__).resolve().parent
 
 class RealExports(unittest.TestCase):
     def invoke(self, calendar, expectations):
+        return self.invoke_path(calendar, ROOT/'live'/f'{expectations}.json')
+
+    def invoke_path(self, calendar, expectations):
         return subprocess.run(
             [sys.executable, str(ROOT/'occurrence_check.py'),
-             str(ROOT/'live'/f'{calendar}.ics'), str(ROOT/'live'/f'{expectations}.json')],
+             str(ROOT/'live'/f'{calendar}.ics'), str(expectations)],
             capture_output=True, text=True, check=False
         )
 
@@ -36,6 +41,38 @@ class RealExports(unittest.TestCase):
 
     def test_nextcloud_move_with_original_id_outside_window(self):
         self.good('moved', 'moved-window', 1)
+
+    def test_nextcloud_move_old_slot_is_empty(self):
+        self.good('moved', 'moved-empty-old', 0)
+
+    def test_nextcloud_move_new_slot_is_not_empty(self):
+        result = self.invoke('moved', 'moved-empty-new')
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertEqual(result.stdout.strip(),
+                         '2026-06-23T08:00:00Z: expected absent, got 2026-06-23T09:00:00Z CONFIRMED')
+
+    def test_empty_expectations_require_explicit_array(self):
+        base = json.loads((ROOT/'live'/'moved-empty-old.json').read_text(encoding='utf-8'))
+        del base['occurrences']
+        cases = [base] + [dict(base, occurrences=value) for value in (None, {}, "", 0)]
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory)/'expectations.json'
+            for spec in cases:
+                with self.subTest(spec=spec):
+                    path.write_text(json.dumps(spec), encoding='utf-8')
+                    result = self.invoke_path('moved', path)
+                    self.assertEqual(result.returncode, 2)
+                    self.assertIn("Expected 'occurrences' to be a JSON array.", result.stderr)
+
+    def test_empty_expectations_still_require_known_uid(self):
+        spec = json.loads((ROOT/'live'/'moved-empty-old.json').read_text(encoding='utf-8'))
+        spec['uid'] = 'missing-' + spec['uid']
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory)/'expectations.json'
+            path.write_text(json.dumps(spec), encoding='utf-8')
+            result = self.invoke_path('moved', path)
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("No event matches the specified UID.", result.stderr)
 
     def test_w3c_daylight_saving(self):
         self.good('w3c', 'w3c', 2)

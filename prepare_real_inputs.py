@@ -64,6 +64,8 @@ def main():
                [override] + [unchanged(f"2026-06-{d}T08:00:00Z", "CONFIRMED") for d in (22, 24, 25)])
     write_spec("moved-window", "moved", "2026-06-23T08:20:00Z", "2026-06-23T09:10:00Z",
                [override])
+    write_spec("moved-empty-old", "moved", "2026-06-23T08:00:00Z", "2026-06-23T08:20:00Z", [])
+    write_spec("moved-empty-new", "moved", "2026-06-23T09:00:00Z", "2026-06-23T09:10:00Z", [])
     (DATA / "w3c.ics").write_bytes(fetch(W3C))
     write_spec("nextcloud", "organizer", "2025-01-26T00:00:00Z", "2025-01-30T00:00:00Z",
                [unchanged(f"2025-01-{d}T23:30:00Z", "CANCELLED" if d == 26 else "CONFIRMED") for d in range(26, 30)])
