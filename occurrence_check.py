@@ -1,8 +1,9 @@
 """Check dated expectations in a local calendar export."""
 import argparse
 import json
+import re
 import sys
-from datetime import datetime, timezone, timedelta
+from datetime import date, datetime, timezone, timedelta
 from pathlib import Path
 
 from icalendar import Calendar
@@ -19,12 +20,22 @@ def timestamp(value):
     return utc(datetime.fromisoformat(value.replace("Z", "+00:00")))
 
 
+def calendar_date(value):
+    if not isinstance(value, str) or re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", value) is None:
+        raise ValueError("All-day windows and expectations require YYYY-MM-DD dates.")
+    return date.fromisoformat(value)
+
+
 def display(value):
     return value.isoformat().replace("+00:00", "Z")
 
 
 def check(path, spec):
-    begin, end = timestamp(spec["from"]), timestamp(spec["until"])
+    # Choose date-only mode solely from the requested window; never guess a timezone.
+    date_only = any(isinstance(spec[k], str) and re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", spec[k])
+                    for k in ("from", "until"))
+    parse = calendar_date if date_only else timestamp
+    begin, end = parse(spec["from"]), parse(spec["until"])
     if not timedelta(0) < end - begin <= timedelta(days=31):
         raise ValueError("The window must be greater than zero and at most 31 days.")
     occurrences = spec.get("occurrences")
@@ -32,8 +43,8 @@ def check(path, spec):
         raise ValueError("Expected 'occurrences' to be a JSON array.")
     expected = {}
     for row in occurrences:
-        key = timestamp(row["id"])
-        start = timestamp(row["start"])
+        key = parse(row["id"])
+        start = parse(row["start"])
         status = row["status"]
         if not begin <= start < end or key in expected:
             raise ValueError("Expected IDs must be unique and their effective starts inside the window.")
@@ -47,6 +58,20 @@ def check(path, spec):
     masters = [event for event in selected if "RECURRENCE-ID" not in event]
     if len(masters) != 1:
         raise ValueError("The selected UID must have exactly one master event.")
+    if date_only:
+        event = masters[0]
+        start = event.decoded("DTSTART")
+        if type(start) is not date:
+            raise ValueError("A date-only window requires an all-day event.")
+        if len(selected) != 1 or any(k in event for k in ("RRULE", "RDATE", "EXDATE", "EXRULE")):
+            raise ValueError("Recurring all-day events are not supported.")
+        actual = {start: (start, str(event.get("STATUS", "UNSPECIFIED")).upper())} if begin <= start < end else {}
+    else:
+        actual = timed_occurrences(cal, selected, begin, end)
+    return differences_between(actual, expected)
+
+
+def timed_occurrences(cal, selected, begin, end):
     override_ids = set()
     focused = Calendar()
     for name in ("PRODID", "VERSION", "CALSCALE"):
@@ -83,6 +108,10 @@ def check(path, spec):
         if key in actual:
             raise ValueError("Calendar produced duplicate occurrence IDs.")
         actual[key] = (start, str(event.get("STATUS", "UNSPECIFIED")).upper())
+    return actual
+
+
+def differences_between(actual, expected):
     differences = []
     for key in sorted(actual.keys() | expected.keys()):
         before, after = expected.get(key), actual.get(key)

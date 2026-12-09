@@ -80,6 +80,42 @@ class RealExports(unittest.TestCase):
     def test_w3c_single_cancellation(self):
         self.good('w3c', 'w3c-cancelled', 1)
 
+    def test_govuk_all_day_event(self):
+        self.good('holidays', 'holiday', 1)
+
+    def test_govuk_all_day_half_open_window(self):
+        self.good('holidays', 'holiday-empty-before', 0)
+        self.good('holidays', 'holiday-empty-after', 0)
+
+    def test_govuk_all_day_difference_has_no_synthetic_time(self):
+        result = self.invoke('holidays', 'holiday-unexpected')
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertEqual(result.stdout.strip(),
+                         '2026-12-28: expected absent, got 2026-12-28 UNSPECIFIED')
+
+    def test_rejects_mixed_date_and_timestamp(self):
+        original = json.loads((ROOT/'live'/'holiday.json').read_text(encoding='utf-8'))
+        specs = [dict(original, until='2026-12-29T00:00:00Z'),
+                 dict(original, occurrences=[dict(original['occurrences'][0], start='2026-12-28T00:00:00Z')])]
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory)/'expectations.json'
+            for spec in specs:
+                with self.subTest(spec=spec):
+                    path.write_text(json.dumps(spec), encoding='utf-8')
+                    result = self.invoke_path('holidays', path)
+                    self.assertEqual(result.returncode, 2)
+                    self.assertIn("require YYYY-MM-DD dates", result.stderr)
+
+    def test_timed_event_cannot_be_checked_with_dates(self):
+        spec = json.loads((ROOT/'live'/'moved-empty-old.json').read_text(encoding='utf-8'))
+        spec['from'], spec['until'] = '2026-06-23', '2026-06-24'
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory)/'expectations.json'
+            path.write_text(json.dumps(spec), encoding='utf-8')
+            result = self.invoke_path('moved', path)
+            self.assertEqual(result.returncode, 2)
+            self.assertIn("A date-only window requires an all-day event", result.stderr)
+
     def test_missing_source_input(self):
         result = self.invoke('not-downloaded', 'nextcloud')
         self.assertEqual(result.returncode, 2)
