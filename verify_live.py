@@ -1,5 +1,6 @@
 """Exercise the CLI against source downloads in live/; no network during tests."""
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -7,6 +8,7 @@ import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parent
+AWARDS_EXPORT = os.environ.get('GAME_AWARDS_ICS')
 
 
 class RealExports(unittest.TestCase):
@@ -24,6 +26,48 @@ class RealExports(unittest.TestCase):
         result = self.invoke(calendar, expectations)
         self.assertEqual((result.returncode, result.stdout.strip()),
                          (0, f'Matched {count} expected occurrences.'), result.stderr)
+
+    def run_with_spec(self, calendar, spec):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory)/'expectations.json'
+            path.write_text(json.dumps(spec), encoding='utf-8')
+            return subprocess.run(
+                [sys.executable, str(ROOT/'occurrence_check.py'), str(calendar), str(path)],
+                capture_output=True, text=True, check=False
+            )
+
+    @unittest.skipUnless(AWARDS_EXPORT, "Original AddEvent ICS not supplied")
+    def test_game_awards_end_and_window(self):
+        # Independently documented as Dec 10, 16:30-20:00 America/Los_Angeles.
+        start = "2026-12-11T00:30:00Z"
+        row = dict(id=start, start=start, status="CONFIRMED", end="2026-12-11T04:00:00Z")
+        spec = {"uid": "bc8199e44a814fe6ad43295097f22ecdaddeventcom", "from": "2026-12-11T00:00:00Z",
+                "until": "2026-12-11T01:00:00Z", "occurrences": [row]}
+        result = self.run_with_spec(AWARDS_EXPORT, spec)
+        self.assertEqual((result.returncode, result.stdout.strip()),
+                         (0, "Matched 1 expected occurrences."), result.stderr)
+        offset_row = dict(row, end="2026-12-10T23:00:00-05:00")
+        result = self.run_with_spec(AWARDS_EXPORT, dict(spec, occurrences=[offset_row]))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        wrong = dict(row, end="2026-12-11T03:00:00Z")
+        result = self.run_with_spec(AWARDS_EXPORT, dict(spec, occurrences=[wrong]))
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertEqual(result.stdout.strip(), f"{start}: expected end 2026-12-11T03:00:00Z, got 2026-12-11T04:00:00Z")
+        legacy = {k: v for k, v in row.items() if k != "end"}
+        result = self.run_with_spec(AWARDS_EXPORT, dict(spec, occurrences=[legacy]))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        result = self.run_with_spec(AWARDS_EXPORT, dict(spec, occurrences=[], **{"from": "2026-12-11T00:31:00Z"}))
+        self.assertEqual((result.returncode, result.stdout.strip()), (0, "Matched 0 expected occurrences."), result.stderr)
+
+    def test_end_assertions_reject_recurring_and_date_only_sources(self):
+        for calendar, expectations, stop in (("moved", "moved-window", "2026-06-23T10:00:00Z"),
+                                                ("holidays", "holiday", "2026-12-29")):
+            with self.subTest(calendar=calendar):
+                spec = json.loads((ROOT/'live'/f'{expectations}.json').read_text(encoding='utf-8'))
+                spec["occurrences"][0]["end"] = stop
+                result = self.run_with_spec(ROOT/'live'/f'{calendar}.ics', spec)
+                self.assertEqual(result.returncode, 2, result.stderr)
+                self.assertIn("End expectations require a one-off timed event.", result.stderr)
 
     def test_nextcloud_organizer(self):
         self.good('organizer', 'nextcloud', 4)

@@ -42,6 +42,7 @@ def check(path, spec):
     if not isinstance(occurrences, list):
         raise ValueError("Expected 'occurrences' to be a JSON array.")
     expected = {}
+    expected_ends = {}
     for row in occurrences:
         key = parse(row["id"])
         start = parse(row["start"])
@@ -51,6 +52,13 @@ def check(path, spec):
         if status not in {"CONFIRMED", "TENTATIVE", "CANCELLED", "UNSPECIFIED"}:
             raise ValueError("Invalid expected event status.")
         expected[key] = (start, status)
+        if "end" in row:
+            if date_only:
+                raise ValueError("End expectations require a one-off timed event.")
+            stop = timestamp(row["end"])
+            if stop < start:
+                raise ValueError("Expected end cannot be earlier than the expected start.")
+            expected_ends[key] = stop
     cal = Calendar.from_ical(path.read_bytes())
     selected = [e for e in cal.walk("VEVENT") if str(e.get("UID", "")) == spec["uid"]]
     if not selected:
@@ -58,6 +66,16 @@ def check(path, spec):
     masters = [event for event in selected if "RECURRENCE-ID" not in event]
     if len(masters) != 1:
         raise ValueError("The selected UID must have exactly one master event.")
+    if expected_ends:
+        event = masters[0]
+        if len(selected) != 1 or any(k in event for k in ("RRULE", "RDATE", "EXDATE", "EXRULE")):
+            raise ValueError("End expectations require a one-off timed event.")
+        if "DTEND" not in event or "DURATION" in event:
+            raise ValueError("End expectations require an explicit DTEND without DURATION.")
+        source_start = utc(event.decoded("DTSTART"))
+        actual_end = utc(event.decoded("DTEND"))
+        if actual_end < source_start:
+            raise ValueError("Calendar event end precedes its start.")
     if date_only:
         event = masters[0]
         start = event.decoded("DTSTART")
@@ -68,7 +86,11 @@ def check(path, spec):
         actual = {start: (start, str(event.get("STATUS", "UNSPECIFIED")).upper())} if begin <= start < end else {}
     else:
         actual = timed_occurrences(cal, selected, begin, end)
-    return differences_between(actual, expected)
+    differences = differences_between(actual, expected)
+    for key, stop in sorted(expected_ends.items()):
+        if key in actual and actual_end != stop:
+            differences.append(f"{display(key)}: expected end {display(stop)}, got {display(actual_end)}")
+    return differences
 
 
 def timed_occurrences(cal, selected, begin, end):

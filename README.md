@@ -17,6 +17,10 @@ Use `"occurrences": []` to assert that a known series has no effective starts in
 
 For a non-recurring all-day event, use `YYYY-MM-DD` for both window bounds and the expected `id` and `start`. They are calendar dates, not midnight timestamps. For example, run `python occurrence_check.py live/holidays.ics live/holiday.json` to check Boxing Day on December 28, 2026. The date window is inclusive at the start and exclusive at the end, and still selects by start date, not by overlap.
 
+For a one-off timed event with an explicit `DTEND`, add an optional timezone-aware `"end"` to its expected row. The CLI compares exact instants, so `23:00-05:00` and `04:00Z` the next day are equal. The window still selects by start; the end can fall after the window. Omitting `end` preserves the original check. End assertions do not cover all-day events, recurrences, `DURATION`-only events, or exports with no `DTEND`.
+
+The [Game Awards 2026 organizer's calendar export](https://www.addevent.com/event/rx0pysw9tk36) is a manual acceptance check for the planned 00:30–04:00 UTC block on December 11. Download the original export using **Add to Calendar → Apple**, then run `GAME_AWARDS_ICS=/path/to/event.ics python verify_live.py -v`. The check uses the original file unchanged, including a correct start with an intentionally wrong expected end. The calendar is not redistributed with this repository.
+
 ## Real source checks
 
 - [Nextcloud Calendar issue 6655](https://github.com/nextcloud/calendar/issues/6655) contains a historical pair of exports. January 26, 2025 is cancelled in both. January 27, 28, and 29 are confirmed only in the organizer copy. This checks the reported examples, not current Nextcloud behavior.
